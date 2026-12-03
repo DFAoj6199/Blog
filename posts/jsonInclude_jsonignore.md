@@ -1,14 +1,12 @@
-# 别用 `@JsonIgnore` 去掉 null 字段
+# 别拿 @JsonIgnore 省事：Jackson 去掉 null 字段的正确写法
 
-*2026年12月2日* *环境：Spring Boot 4.0.10 / Jackson 2.21.8 / JDK 25 / MyBatis*
+*2026 年 12 月 2 日｜Spring Boot 4.0.10 / Jackson 2.21.8 / JDK 25 / MyBatis*
 
-------
+---
 
-## 需求：接口里不想出现 null 字段
+刚写完「根据 ID 查班级」，接口返回长这样：
 
-写完「根据 id 查询班级」，接口返回长这样：
-
-```json
+```JSON
 {
   "id": 1,
   "name": "JavaEE就业163期",
@@ -24,41 +22,42 @@
 }
 ```
 
-`masterName` 和 `status` 是 null。这两个字段只有列表查询才有值：列表的 SQL 里 `left join` 了 `emp` 取班主任姓名，又用 `case when` 算了开班状态；只查一条记录时没做这些，所以是空。
+最后两个字段是 `null`。这两个字段本来就是给列表页用的——列表的 SQL 里 `left join` 了 `emp` 拿班主任名字，又用 `case when` 算了开班状态；查单条详情时没走这些逻辑，所以空着。
 
-接口文档里它们不是必填，那就不该输出。搜了一下，最常见的两个答案是 `@JsonInclude` 和 `@JsonIgnore`，看起来都能「去掉字段」。
+接口文档里它们不是必填，那就不该吐出来。搜了一圈，最常见的是 `@JsonInclude` 和 `@JsonIgnore`，看着都能「把字段弄没」。
 
 ## 先说结论
 
-|                            | `@JsonInclude(NON_NULL)` | `@JsonIgnore`                  |
-| -------------------------- | ------------------------ | ------------------------------ |
-| 什么时候不输出             | 值是 null 时             | **永远不输出**                 |
-| 有值时                     | 照常输出                 | 仍然不输出                     |
-| 影响反序列化（读请求体）吗 | 不影响                   | **会，字段被整个忽略**         |
-| 适用场景                   | 字段「有时没有」         | 字段「永远不该出现在 JSON 里」 |
+|                            | **@JsonInclude(NON_NULL)** | **@JsonIgnore**              |
+| -------------------------- | -------------------------- | ---------------------------- |
+| 值为 `null` 时             | 不输出                     | 不输出                       |
+| 值为非 `null` 时           | 照常输出                   | 依然不输出                   |
+| 影响反序列化（收请求体）吗 | 不影响                     | 会，字段整个被忽略           |
+| 适合什么情况               | 字段「有时没有」           | 字段「永远别出现在 JSON 里」 |
 
 `@JsonIgnore` 是删字段，`@JsonInclude` 是省略空值。我要的是后者。
 
-## 为什么 `@JsonIgnore` 会把列表接口写坏
+## 为什么 @JsonIgnore 会把列表接口写坏
 
-如果图省事在实体上加了它：
+如果图省事直接在实体类上加 `@JsonIgnore`：
 
-```java
+```Java
 @JsonIgnore
 private String status;
+
 @JsonIgnore
 private String masterName;
 ```
 
-详情接口确实干净了，但列表接口的数据会一起消失。那里 `status` 是有值的（"已开班""已结课"），可 `@JsonIgnore` 不管有没有值，一律不序列化，前端拿到的每一行都没有状态和班主任，页面直接空两列。
+详情接口确实干净了，但列表接口的数据也会一起丢。列表里 `status` 明明有值（`"已开班"`、`"已结课"`），可 `@JsonIgnore` 不管有没有值，一律不序列化，前端页面直接空出两列。
 
-反序列化也躲不过。哪天你拿同一个类接请求体，前端传的 `status` 根本进不来，还不报错，默默变成 null。
+反序列化也躲不开。哪天拿同一个类接请求体，前端传的 `status` 根本进不来，还不报错，默默变成 `null`。
 
 ## 正确写法
 
-### 方式一：字段级（范围最小）
+### 1. 字段级（范围最小）
 
-```java
+```Java
 @JsonInclude(JsonInclude.Include.NON_NULL)
 private String masterName;
 
@@ -66,10 +65,18 @@ private String masterName;
 private String status;
 ```
 
-### 方式二：类级（我用的这个）
+### 2. 类级（我用的这个）
 
-```java
+```Java
+package com.example.pojo;
+
 import com.fasterxml.jackson.annotation.JsonInclude;
+import lombok.AllArgsConstructor;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 
 @Data
 @NoArgsConstructor
@@ -90,17 +97,17 @@ public class Clazz {
 }
 ```
 
-同一个类，详情接口里这两个是 null 就不输出；列表接口里有值就正常输出。不用拆 VO，也不用改 SQL。
+同一个类，单查时这两个为 `null` 就不输出，列表查时有值就正常输出。不用拆 VO，也不用改 SQL。
 
-`Include` 里还有几个可选值，别背，知道差别就行：
+`Include` 还有几个常用值，不用背，知道分界线就行：
 
-- `NON_NULL`：只跳过 null（最常用）
-- `NON_EMPTY`：null、空字符串 `""`、空集合、空数组都跳过
-- `NON_ABSENT`：主要给 `Optional` / `AtomicReference` 用
+- `NON_NULL`：只跳过 `null`（最常用）
+- `NON_EMPTY`：`null`、空字符串 `""`、空集合、空数组都跳过
+- `NON_ABSENT`：主要给 `Optional`、`AtomicReference` 用
 
-字段上的注解优先于类上的。类上开了 NON_NULL，某个字段想保留 null，单独覆盖就行。
+字段上的注解优先于类上的。类上开了 `NON_NULL`，某个字段想强行保留 `null`，在字段上单独标就行。
 
-### 方式三：全局配置（慎用）
+### 3. 全局配置（慎用）
 
 ```yaml
 spring:
@@ -108,41 +115,41 @@ spring:
     default-property-inclusion: non_null
 ```
 
-一行影响整个项目。它连 `Result` 包装类也一起管：`data` 为 null 时，返回体变成 `{"code":1,"msg":"success"}`，`data` 这个 key 直接没了。有些前端会因为取不到字段报错，所以别一上来就全局开。
+一行管全项目，连统一返回类 `Result` 也会被带进去。比如 `data` 为 `null` 时，返回体可能变成 `{"code":1,"msg":"success"}`，`data` 这个 key 直接没了。有些前端会因为拿不到 `data` 报错，别一上来就全局开。
 
-## 顺带：只想「不输出」但又想「能接收」
+## 顺带一提：只想「不输出」但要「能接收」
 
-`@JsonIgnore` 双向忽略，在密码字段上最容易出事：加了它，用户提交的密码压根进不来，`login` 永远失败，还不报错。要单向控制就用：
+`@JsonIgnore` 是双向的，放密码字段上最容易出事：用户登录传过来的 `password` 直接被丢掉，还不报错，登录永远失败。
 
-```java
-@JsonProperty(access = JsonProperty.Access.WRITE_ONLY)  // 能写进来，不输出
+只想单向控制，用 `@JsonProperty(access = ...)`：
+
+```Java
+// 能写进来，不输出
+@JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
 private String password;
 
-@JsonProperty(access = JsonProperty.Access.READ_ONLY)   // 能输出，不接受输入
-private String createTime;
+// 能输出，不接受外部传值
+@JsonProperty(access = JsonProperty.Access.READ_ONLY)
+private LocalDateTime createTime;
 ```
 
-## 验证 `NON_NULL` 和 `NON_EMPTY` 的区别
+## 测一下 NON_NULL 和 NON_EMPTY 的区别
 
-空字符串是最容易搞混的地方，跑一下就知道：
+空字符串 `""` 最容易搞混，用 `ObjectMapper` 跑一下就明白了：
 
-```java
+```Java
 Clazz c = new Clazz();
-c.setName("");          // 空字符串
+c.setName(""); // 空字符串
 // masterName、status 保持 null
 
 ObjectMapper mapper = new ObjectMapper();
 ```
 
-两种配置下的输出：
+- `@JsonInclude(NON_NULL)` → `{"name":""}`
+- `@JsonInclude(NON_EMPTY)` → `{}`
 
-```
-@JsonInclude(NON_NULL)  → {"name":""}
-@JsonInclude(NON_EMPTY) → {}
-```
-
-`NON_NULL` 只管 null，空字符串是有值的，照常输出。
+`NON_NULL` 只管 `null`，空字符串算有值，会正常吐出来。
 
 ## 结论
 
-想「有值就返回、没值就省略」，用 `@JsonInclude(NON_NULL)`；想「这个字段永远别出现在 JSON 里」，才用 `@JsonIgnore`。前者是条件过滤，后者是永久删除。需求只是「有时没有」，你用了永久删除，总有一个有值的接口会被写坏。
+想「有值就返回、没值就省略」，用 `@JsonInclude(NON_NULL)`；想「这个字段永远别出现在 JSON 里」，才用 `@JsonIgnore`。前者是按条件过滤，后者是永久删除。需求只是「有时没有」，你用了永久删除，总有一个有值的接口会被写坏。
